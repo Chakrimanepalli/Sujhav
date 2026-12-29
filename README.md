@@ -6,7 +6,7 @@ Each product gets a public board at `/b/<address>`. Users post ideas without an 
 - **Workers** – board page `/b/:slug`, public API `/api/public/*`, dashboard API
 - **Workers Static Assets** – landing page, dashboard, board script
 - **D1** – database `sujhav` (schema in `migrations/`)
-- **Cron Trigger** – daily cleanup of sessions and rate-limit rows
+- **Housekeeping** – about 1 in 100 requests cleans up sessions and rate-limit rows
 - Abuse guards: honeypot field, per-IP limits on ideas and votes, same-origin check on public writes, optional approval (Pro)
 
 ## Deploy (Cloudflare Workers Builds)
