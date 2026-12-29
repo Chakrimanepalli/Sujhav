@@ -129,7 +129,7 @@
           <ul>${p.features.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
           ${id === me.plan ? '<button class="btn btn-ghost" disabled style="width:100%">Current plan</button>' : p.price ? `<button class="btn btn-primary" style="width:100%" data-buy="${id}" ${d.payments_enabled ? '' : 'disabled'}>Upgrade to ${esc(p.name)}</button>` : ''}
         </div>`).join('')}</div>
-        <p class="small muted" style="margin-top:16px">Plans are billed monthly through Razorpay (UPI, cards, netbanking). Each payment gives 30 days. Prices include all charges.</p>`;
+        <p class="small muted" style="margin-top:16px">Plans are billed monthly through Razorpay (UPI, cards, netbanking). Each payment gives 30 days. Prices include all charges. Questions? Write to <a href="mailto:support.c2cv@gmail.com">support.c2cv@gmail.com</a>.</p>`;
       el.querySelectorAll('[data-buy]').forEach((b) => b.onclick = () => buy(b.dataset.buy, b));
     } catch (e) { el.innerHTML = errorBox(e); }
   }
