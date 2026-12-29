@@ -76,7 +76,43 @@ export async function destroySession(env, req) {
   if (t) await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(await sha256hex(t)).run();
   return cookie('sid', '', 0);
 }
+// Shared C2CV sign-in: c2cv.com sets the cookie c2cv_id for the whole c2cv.com domain, an
+// Ed25519-signed token with a confirmed email. The public key below is from https://c2cv.com/api/sso/key.
+const C2CV_SSO_X = 'rL2b8MzpGWgaLgz3GjLT0GxZtVJeKdwp7PAuTyIYRCw';
+let ssoKey;
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+async function ssoEmail(req) {
+  const t = getCookie(req, 'c2cv_id');
+  if (!t || t.length > 2000) return null;
+  const [p, s] = t.split('.');
+  if (!p || !s) return null;
+  try {
+    ssoKey ??= await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x: C2CV_SSO_X }, { name: 'Ed25519' }, false, ['verify']);
+    const payload = unb64u(p);
+    if (!(await crypto.subtle.verify({ name: 'Ed25519' }, ssoKey, unb64u(s), payload))) return null;
+    const d = JSON.parse(new TextDecoder().decode(payload));
+    if (d.v !== 1 || typeof d.e !== 'string' || !(d.exp > now())) return null;
+    return d.e.trim().toLowerCase();
+  } catch { return null; }
+}
+const USER_COLS = 'id, email, name, plan, plan_expires, onboarded, created_at';
+async function ssoUser(env, req) {
+  const email = await ssoEmail(req);
+  if (!email) return null;
+  let row = await env.DB.prepare(`SELECT ${USER_COLS} FROM users WHERE lower(email) = ?`).bind(email).first();
+  if (!row) {
+    // First visit with a C2CV account: make the app's own user. '!sso' never matches a password.
+    await env.DB.prepare('INSERT OR IGNORE INTO users (email, name, password_hash, created_at) VALUES (?, ?, ?, ?)')
+      .bind(email, email.split('@')[0].slice(0, 80), '!sso', now()).run();
+    row = await env.DB.prepare(`SELECT ${USER_COLS} FROM users WHERE lower(email) = ?`).bind(email).first();
+  }
+  if (row && row.plan !== 'free' && row.plan_expires && row.plan_expires < now()) row.plan = 'free';
+  return row || null;
+}
 export async function currentUser(env, req) {
+  return (await sessionUser(env, req)) ?? (await ssoUser(env, req));
+}
+async function sessionUser(env, req) {
   const t = getCookie(req, 'sid');
   if (!t) return null;
   const row = await env.DB.prepare(

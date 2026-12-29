@@ -72,6 +72,7 @@
           ${signup ? turnstileHtml() : ''}
           <button class="btn btn-primary" style="width:100%" type="submit">${signup ? 'Create account' : 'Log in'}</button>
         </form>
+        <a class="btn" style="width:100%;margin-top:12px;justify-content:center" href="https://c2cv.com/sso?next=${encodeURIComponent(location.origin + '/app#/app')}">Continue with your C2CV account</a>
         <p class="small muted" style="margin-top:18px">${signup ? 'Already have an account? <a href="#/login">Log in</a>' : 'New here? <a href="#/signup">Create a free account</a>'}</p>
       </div></div></div>`;
     if (signup) loadTurnstile();
@@ -106,7 +107,7 @@
           <div class="row" style="margin-top:8px"><span class="badge">${esc(me.plan_name)}</span><a href="#" id="logout" style="color:var(--side-muted)" class="small">Log out</a></div></div>
       </nav><main class="main" id="main" tabindex="-1"></main></div>`;
     $('#menu').onclick = () => $('#side').classList.toggle('open');
-    $('#logout').onclick = async (e) => { e.preventDefault(); await api('/api/auth/logout', { method: 'POST' }).catch(() => {}); me = null; location.hash = '#/login'; };
+    $('#logout').onclick = async (e) => { e.preventDefault(); await api('/api/auth/logout', { method: 'POST' }).catch(() => {}); me = null; location.href = 'https://c2cv.com/api/auth/signout?next=' + encodeURIComponent(location.origin + '/'); };
     const main = $('#main');
     const views = { ...P.views, billing: billingView, settings: settingsView, admin: adminView };
     const fn = views[view] || views[P.nav[0].id];
