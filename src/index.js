@@ -1,7 +1,7 @@
 import { makeHandler, json, err, html, esc, now, readJson, v, currentUser, rateLimit, rid, HttpError, clientIp, slugify, getCookie, sameOrigin, log, emailEnabled, sendEmail } from './core.js';
 
 const PLANS = {
-  free: { name: 'Free', price: 0, limits: { boards: 1, posts: 50, approval: false, branding: true }, features: ['1 feedback board', '50 ideas', 'Public roadmap', 'Changelog', 'Upvotes'] },
+  free: { name: 'Free', price: 0, limits: { boards: 1, posts: 50, approval: false, branding: true }, features: ['1 feedback board', '50 ideas', 'Public roadmap', 'Changelog', 'Upvotes', 'Email people when their idea ships'] },
   pro: { name: 'Pro', price: 299, popular: true, limits: { boards: 5, posts: 2000, approval: true, branding: false }, features: ['5 boards', '2,000 ideas', 'Approve ideas before they show', 'Remove Sujhav branding', 'CSV export'] },
   business: { name: 'Business', price: 799, limits: { boards: 25, posts: 20000, approval: true, branding: false }, features: ['25 boards', '20,000 ideas', 'Everything in Pro', 'Best for agencies and many products'] },
 };
