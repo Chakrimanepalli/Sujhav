@@ -1,7 +1,7 @@
 import { makeHandler, json, err, html, esc, now, readJson, v, currentUser, rateLimit, rid, HttpError, clientIp, slugify, getCookie, sameOrigin, log, emailEnabled, sendEmail } from './core.js';
 
 const PLANS = {
-  free: { name: 'Free', price: 0, limits: { boards: 1, posts: 50, approval: false, branding: true }, features: ['1 feedback board', '50 ideas', 'Public roadmap', 'Changelog', 'Upvotes', 'Email people when their idea ships'] },
+  free: { name: 'Free', price: 0, limits: { boards: 1, posts: 50, approval: false, branding: true }, features: ['1 feedback board', '50 ideas', 'Public roadmap', 'Changelog', 'Upvotes', 'Email people when their idea ships', 'Feedback button for your website'] },
   pro: { name: 'Pro', price: 299, popular: true, limits: { boards: 5, posts: 2000, approval: true, branding: false }, features: ['5 boards', '2,000 ideas', 'Approve ideas before they show', 'Remove Sujhav branding', 'CSV export'] },
   business: { name: 'Business', price: 799, limits: { boards: 25, posts: 20000, approval: true, branding: false }, features: ['25 boards', '20,000 ideas', 'Everything in Pro', 'Best for agencies and many products'] },
 };
@@ -38,7 +38,7 @@ async function freeSlug(env, want, selfId = 0) {
 // Voter id: random cookie, one vote per idea per browser.
 function voterId(req) {
   const c = getCookie(req, 'vid');
-  return c && /^[a-f0-9]{32}$/.test(c) ? { id: c, set: null } : (() => { const id = rid(16); return { id, set: `vid=${id}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000` }; })();
+  return c && /^[a-f0-9]{32}$/.test(c) ? { id: c, set: null } : (() => { const id = rid(16); return { id, set: `vid=${id}; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=31536000` }; })();
 }
 
 async function publicData(env, req, slug) {
@@ -103,7 +103,7 @@ async function route(req, env, url, ctx) {
   if (Math.random() < 0.01) ctx.waitUntil(product.cleanup(env).catch((e) => log({ level: 'warn', msg: 'cleanup failed', e: e.message })));
   const p = url.pathname, M = req.method;
   let m;
-  if ((m = p.match(/^\/b\/([a-z0-9-]{3,40})\/?$/)) && M === 'GET') {
+  if ((m = p.match(/^\/(?:embed\/)?b\/([a-z0-9-]{3,40})\/?$/)) && M === 'GET') {
     const d = await publicData(env, req, m[1]);
     if (!d) return notFound(env, req);
     return html(boardPage(d), 200, { 'cache-control': 'no-store' });
