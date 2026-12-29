@@ -1,0 +1,81 @@
+// Run: node test/smoke.mjs https://your-deployment   (or http://localhost:8787)
+import { client, commonTests } from './lib.mjs';
+const base = (process.argv[2] || 'http://localhost:8787').replace(/\/$/, '');
+const t = client(base);
+await commonTests(t, base);
+
+let r = await t.post('/api/boards', { name: 'Test board', require_approval: true });
+t.check('approval is a paid feature', r.status === 402, r.data);
+r = await t.post('/api/boards', { name: 'Smoke Test Board', description: 'Tell us' });
+t.check('create board with slug', r.status === 201 && /^smoke-test-board/.test(r.data.board.slug), r.data);
+const b = r.data.board;
+r = await t.post('/api/boards', { name: 'Second' });
+t.check('free plan limited to 1 board', r.status === 402, r.data);
+
+// Visitor (no account) on the public board
+const vis = client(base);
+let x = await vis.get(`/b/${b.slug}`);
+t.check('public board page renders', x.status === 200 && String(x.data).includes('Smoke Test Board') && String(x.data).includes('board.js'), x.status);
+x = await vis.get('/b/no-such-board-xyz');
+t.check('unknown board gives 404', x.status === 404, x.status);
+x = await vis.post(`/api/public/b/${b.slug}/posts`, { title: 'Dark mode', body: 'Please <script>alert(1)</script>', name: 'Priya' });
+t.check('visitor posts an idea (counted as one vote)', x.status === 201 && x.data.id && !x.data.pending, x.data);
+const p1 = x.data.id;
+x = await vis.post(`/api/public/b/${b.slug}/posts`, { title: 'x' });
+t.check('too-short idea refused', x.status === 400, x.data);
+x = await vis.post(`/api/public/b/${b.slug}/posts`, { title: 'Bot idea', _gotcha: 'y' });
+t.check('honeypot idea dropped quietly', x.status === 201 && x.data.pending, x.data);
+x = await vis.req('POST', `/api/public/b/${b.slug}/posts`, { title: 'Cross site' }, { headers: { origin: 'https://evil.example' } });
+t.check('cross-site idea blocked', x.status === 403, x.data);
+x = await vis.post(`/api/public/b/${b.slug}/posts`, { title: 'CSV export' });
+const p2 = x.data.id;
+x = await vis.post(`/api/public/posts/${p1}/vote`);
+t.check('second click removes the vote', x.status === 200 && x.data.voted === false && x.data.votes === 0, x.data);
+x = await vis.post(`/api/public/posts/${p1}/vote`);
+t.check('vote again', x.data.voted === true && x.data.votes === 1, x.data);
+const vis2 = client(base);
+x = await vis2.post(`/api/public/posts/${p1}/vote`);
+t.check('another browser adds a vote', x.data.votes === 2, x.data);
+x = await vis.get(`/api/public/b/${b.slug}`);
+t.check('public data sorted by votes, shows my vote', x.status === 200 && x.data.posts[0].id === p1 && x.data.posts[0].voted === 1 && x.data.posts.length === 2, x.data.posts);
+x = await vis.get(`/b/${b.slug}`);
+t.check('idea text is escaped in the page', !String(x.data).includes('<script>alert(1)'), '');
+t.check('free board shows branding', String(x.data).includes('Feedback board by'), '');
+
+// Owner manages
+r = await t.get(`/api/boards/${b.id}/posts`);
+t.check('owner sees ideas with email field', r.status === 200 && r.data.posts.length === 2, r.data);
+r = await t.patch(`/api/posts/${p1}`, { status: 'planned', reply: 'On it for March' });
+t.check('owner sets status and reply', r.status === 200 && r.data.post.status === 'planned' && r.data.post.reply, r.data);
+r = await t.patch(`/api/posts/${p1}`, { status: 'bogus' });
+t.check('unknown status refused', r.status === 400, r.data);
+r = await t.post(`/api/boards/${b.id}/changelog`, { title: 'Dark mode shipped', body: 'Toggle it in settings.', done_ids: [p1] });
+t.check('publish changelog and mark idea done', r.status === 201, r.data);
+x = await vis.get(`/api/public/b/${b.slug}`);
+t.check('public sees changelog and done status', x.data.changelog.length === 1 && x.data.posts.find((p) => p.id === p1).status === 'done', x.data);
+r = await t.get(`/api/boards/${b.id}/export.csv`);
+t.check('CSV export is a paid feature', r.status === 402, r.status);
+r = await t.get('/api/overview');
+t.check('overview counts ideas and votes', r.status === 200 && r.data.boards[0].ideas === 2 && r.data.boards[0].votes === 3 && r.data.shipped === 1, r.data);
+r = await t.patch(`/api/boards/${b.id}`, { slug: 'Smoke Renamed ' + Date.now() });
+t.check('change board address', r.status === 200 && r.data.board.slug.startsWith('smoke-renamed-'), r.data);
+const slug2 = r.data.board.slug;
+
+const t2 = client(base);
+await t2.post('/api/auth/signup', { name: 'Other', email: `other+${Date.now()}@example.com`, password: 'another pass 1' });
+r = await t2.get(`/api/boards/${b.id}/posts`);
+t.check("other users can't read someone else's ideas", r.status === 404, r.status);
+r = await t2.patch(`/api/posts/${p2}`, { status: 'done' });
+t.check("other users can't change someone else's idea", r.status === 404, r.status);
+r = await t2.del(`/api/changelog/1`);
+t.check("other users can't delete someone else's update", r.status === 404, r.status);
+await t2.del('/api/me');
+r = await t.del(`/api/posts/${p2}`);
+t.check('delete idea', r.status === 200, r.data);
+r = await t.del(`/api/boards/${b.id}`);
+t.check('delete board', r.status === 200, r.data);
+x = await vis.get(`/b/${slug2}`);
+t.check('deleted board is gone', x.status === 404, x.status);
+r = await t.del('/api/me');
+t.check('test account removed', r.status === 200, r.status);
+t.summary();
