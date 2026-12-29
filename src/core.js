@@ -218,6 +218,21 @@ function safeEq(a, b) {
   for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return d === 0;
 }
+// ---------- Email (Resend). Switched on by the RESEND_API_KEY secret; sends from c2cv.com. ----------
+export function emailEnabled(env) { return !!env.RESEND_API_KEY; }
+export async function sendEmail(env, { to, subject, text, replyTo, fromName }) {
+  if (!emailEnabled(env) || !to) return false;
+  const from = env.ALERT_FROM || `${fromName || 'C2CV'} <alerts@c2cv.com>`;
+  try {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST', headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ from, to: [].concat(to), subject: String(subject).slice(0, 150), text, reply_to: replyTo || env.SUPPORT_EMAIL || 'support.c2cv@gmail.com' }),
+    });
+    if (!r.ok) log({ level: 'warn', msg: 'email failed', status: r.status, body: (await r.text()).slice(0, 200) });
+    return r.ok;
+  } catch (e) { log({ level: 'warn', msg: 'email failed', e: e.message }); return false; }
+}
+
 export function billingConfigured(env) { return !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET); }
 
 export async function createOrder(env, user, plan, PLANS) {

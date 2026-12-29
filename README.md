@@ -27,3 +27,6 @@ npm install && npx wrangler d1 migrations apply sujhav --local && npx wrangler d
 node test/smoke.mjs http://localhost:8787
 ```
 49 checks: auth, sessions, access control, cross-site blocking, board CRUD, public posting, honeypot, vote toggle, sorting, escaping, status, replies, changelog, plan limits, billing guards, account deletion.
+
+## Email
+Set the `RESEND_API_KEY` secret to switch on emails (sent from alerts@c2cv.com, replies to support.c2cv@gmail.com; `ALERT_FROM` optional).

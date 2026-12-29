@@ -1,4 +1,4 @@
-import { makeHandler, json, err, html, esc, now, readJson, v, currentUser, rateLimit, rid, HttpError, clientIp, slugify, getCookie, sameOrigin, log } from './core.js';
+import { makeHandler, json, err, html, esc, now, readJson, v, currentUser, rateLimit, rid, HttpError, clientIp, slugify, getCookie, sameOrigin, log, emailEnabled, sendEmail } from './core.js';
 
 const PLANS = {
   free: { name: 'Free', price: 0, limits: { boards: 1, posts: 50, approval: false, branding: true }, features: ['1 feedback board', '50 ideas', 'Public roadmap', 'Changelog', 'Upvotes'] },
@@ -82,6 +82,22 @@ async function notFound(env, req) {
   return html(await r.text(), 404);
 }
 
+// When ideas ship, email everyone who asked (followers + the idea's author), once.
+async function notifyShipped(env, board, ids, origin) {
+  if (!emailEnabled(env) || !ids.length) return;
+  for (const id of ids.slice(0, 50)) {
+    const post = await env.DB.prepare('SELECT id, title, author_email, reply FROM posts WHERE id = ? AND board_id = ?').bind(id, board.id).first();
+    if (!post) continue;
+    const rows = (await env.DB.prepare('SELECT email FROM followers WHERE post_id = ? LIMIT 500').bind(id).all()).results.map((r) => r.email.toLowerCase());
+    const to = [...new Set([...(post.author_email ? [post.author_email.toLowerCase()] : []), ...rows])];
+    for (const e of to) {
+      await sendEmail(env, { fromName: board.name.replace(/[<>"\r\n]/g, '').slice(0, 60) || 'Sujhav', to: e, subject: `Shipped: ${post.title}`,
+        text: `Good news: "${post.title}" is now live in ${board.name}.${post.reply ? `\n\nNote from the team: ${post.reply}` : ''}\n\nSee what else is planned:\n${origin}/b/${board.slug}\n\nYou got this one email because you suggested or followed this idea. We won't email you about it again.` });
+    }
+    await env.DB.prepare('DELETE FROM followers WHERE post_id = ?').bind(id).run();
+  }
+}
+
 async function route(req, env, url, ctx) {
   // Free plan allows only 5 cron triggers per account, so housekeeping runs on about 1 in 100 requests.
   if (Math.random() < 0.01) ctx.waitUntil(product.cleanup(env).catch((e) => log({ level: 'warn', msg: 'cleanup failed', e: e.message })));
@@ -116,6 +132,16 @@ async function route(req, env, url, ctx) {
     const r = await env.DB.prepare('INSERT INTO posts (board_id, title, body, author_name, author_email, approved, votes, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?) RETURNING id').bind(b.id, title, body, name, email, approved, now()).first();
     await env.DB.prepare('INSERT OR IGNORE INTO votes (post_id, voter, created_at) VALUES (?, ?, ?)').bind(r.id, vid.id, now()).run();
     return json({ ok: true, id: r.id, pending: !approved }, 201, vid.set ? { 'set-cookie': vid.set } : {});
+  }
+  if ((m = p.match(/^\/api\/public\/posts\/(\d+)\/follow$/)) && M === 'POST') {
+    if (!sameOrigin(req)) return err(403, 'Cross-site request blocked');
+    if (!(await rateLimit(env, `follow:${clientIp(req)}`, 20, 3600))) return err(429, 'Too many requests from this network. Try again later.');
+    const x = await readJson(req);
+    const email = v.email(x.email);
+    const post = await env.DB.prepare("SELECT id FROM posts WHERE id = ? AND approved = 1 AND status NOT IN ('done','closed')").bind(Number(m[1])).first();
+    if (!post) return err(404, 'This idea is not open for updates');
+    await env.DB.prepare('INSERT OR IGNORE INTO followers (post_id, email, created_at) VALUES (?, ?, ?)').bind(post.id, email.toLowerCase(), now()).run();
+    return json({ ok: true });
   }
   if ((m = p.match(/^\/api\/public\/posts\/(\d+)\/vote$/)) && M === 'POST') {
     if (!sameOrigin(req)) return err(403, 'Cross-site request blocked');
@@ -201,10 +227,14 @@ async function route(req, env, url, ctx) {
       const reply = x.reply === undefined ? post.reply : v.optStr(x.reply, 2000) || null;
       const approved = x.approved === undefined ? post.approved : x.approved ? 1 : 0;
       await env.DB.prepare('UPDATE posts SET status = ?, title = ?, reply = ?, approved = ? WHERE id = ?').bind(status, title, reply, approved, post.id).run();
+      if (status === 'done' && post.status !== 'done') {
+        const board = await env.DB.prepare('SELECT * FROM boards WHERE id = ?').bind(post.board_id).first();
+        ctx.waitUntil(notifyShipped(env, board, [post.id], url.origin).catch((e) => log({ level: 'warn', msg: 'ship notify failed', e: e.message })));
+      }
       return json({ post: await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(post.id).first() });
     }
     if (M === 'DELETE') {
-      await env.DB.batch([env.DB.prepare('DELETE FROM votes WHERE post_id = ?').bind(post.id), env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(post.id)]);
+      await env.DB.batch([env.DB.prepare('DELETE FROM votes WHERE post_id = ?').bind(post.id), env.DB.prepare('DELETE FROM followers WHERE post_id = ?').bind(post.id), env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(post.id)]);
       return json({ ok: true });
     }
   }
@@ -217,6 +247,8 @@ async function route(req, env, url, ctx) {
       const row = await env.DB.prepare('INSERT INTO changelog (board_id, title, body, created_at) VALUES (?, ?, ?, ?) RETURNING *').bind(b.id, v.str(x.title, 'Title', 1, 120), v.str(x.body, 'What changed', 1, 5000), now()).first();
       if (Array.isArray(x.done_ids) && x.done_ids.length) {
         const ids = x.done_ids.map(Number).filter(Number.isInteger).slice(0, 50);
+        const fresh = ids.length ? (await env.DB.prepare(`SELECT id FROM posts WHERE board_id = ? AND status != 'done' AND id IN (${ids.map(() => '?').join(',')})`).bind(b.id, ...ids).all()).results.map((r) => r.id) : [];
+        ctx.waitUntil(notifyShipped(env, b, fresh, url.origin).catch((e) => log({ level: 'warn', msg: 'ship notify failed', e: e.message })));
         await env.DB.batch(ids.map((id) => env.DB.prepare("UPDATE posts SET status = 'done' WHERE id = ? AND board_id = ?").bind(id, b.id)));
       }
       return json({ entry: row }, 201);
